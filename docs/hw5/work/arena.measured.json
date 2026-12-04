@@ -1,0 +1,32 @@
+{
+  "kind": "measured",
+  "size_m": [2.0, 3.0],
+  "start": [0.4, 0.4, 1.570796],
+  "robot_radius_m": 0.16,
+  "tracking_margin_m": 0.12,
+  "fence_margin_m": 0.03,
+  "tool_width_m": 0.18,
+  "cross_track_m": 0.04,
+  "cell_m": 0.05,
+  "lane_axis": "auto",
+  "sigma_relocalize_m": 0.08,
+  "mark_sigma_m": 0.08,
+  "max_time_s": 900,
+  "coverage_goal": 0.97,
+  "max_cleanup_goals": 30,
+  "return_home": true,
+  "landmarks": {
+    "tag_0": {"position": [0.5, -0.05], "wall": "bottom", "figure": "LM1"},
+    "cereal_box": {"position": [1.0, -0.07], "radius": 0.035, "wall": "bottom", "figure": "LM2", "ekf": false},
+    "tag_1": {"position": [1.5, -0.05], "wall": "bottom", "figure": "LM1"},
+    "tag_2": {"position": [2.05, 0.75], "wall": "right", "figure": "LM1"},
+    "toilet_paper": {"position": [2.085, 1.5], "radius": 0.05, "wall": "right", "figure": "LM2", "ekf": false},
+    "tag_3": {"position": [2.05, 2.25], "wall": "right", "figure": "LM1"},
+    "top_tag_0": {"class": "tag_0", "position": [1.5, 3.05], "wall": "top", "figure": "LM1"},
+    "water_bottle": {"position": [1.0, 3.083], "radius": 0.048, "wall": "top", "figure": "LM2", "ekf": false},
+    "top_tag_1": {"class": "tag_1", "position": [0.5, 3.05], "wall": "top", "figure": "LM1"},
+    "left_tag_2": {"class": "tag_2", "position": [-0.05, 2.25], "wall": "left", "figure": "LM1"},
+    "dog_plushie": {"position": [-0.085, 1.5], "radius": 0.05, "wall": "left", "figure": "LM2", "ekf": false},
+    "left_tag_3": {"class": "tag_3", "position": [-0.05, 0.75], "wall": "left", "figure": "LM1"}
+  }
+}

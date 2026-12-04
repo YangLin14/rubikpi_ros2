@@ -1,0 +1,80 @@
+t,layer,action,result
+3.63,cover,"drive 0.28,0.28 lane 1/32",arrived
+9.23,cover,"drive 0.28,2.72 lane 2/32",preempted
+10.75,relocalize,"look still",done
+16.59,cover,"drive 0.28,2.72 lane 2/32",arrived
+18.09,relocalize,"look still",done
+21.99,relocalize,"turn_look +25deg attempt 2",done
+28.42,relocalize,"turn_look -126deg attempt 3",done
+31.67,fence,"drive 0.33,2.67 back inside",arrived
+31.67,cover,"drive 0.38,2.72 shift 3/32",arrived
+39.80,cover,"drive 0.38,0.28 lane 4/32",arrived
+42.84,cover,"drive 0.47,0.28 shift 5/32",arrived
+45.37,cover,"drive 0.47,2.72 lane 6/32",preempted
+46.27,fence,"drive 0.43,0.33 back inside",arrived
+49.03,cover,"drive 0.47,2.72 lane 6/32",preempted
+50.53,relocalize,"look still",done
+56.61,cover,"drive 0.47,2.72 lane 6/32",arrived
+59.68,cover,"drive 0.57,2.72 shift 7/32",arrived
+70.86,cover,"drive 0.57,0.28 lane 8/32",arrived
+73.95,cover,"drive 0.66,0.28 shift 9/32",arrived
+76.43,cover,"drive 0.66,2.72 lane 10/32",preempted
+77.37,fence,"drive 0.65,0.33 back inside",arrived
+85.57,cover,"drive 0.66,2.72 lane 10/32",arrived
+87.98,cover,"drive 0.76,2.72 shift 11/32",preempted
+91.29,fence,"drive 0.63,2.67 back inside",arrived
+94.66,cover,"drive 0.76,2.72 shift 11/32",arrived
+105.97,cover,"drive 0.76,0.28 lane 12/32",arrived
+109.06,cover,"drive 0.86,0.28 shift 13/32",arrived
+111.60,cover,"drive 0.86,2.72 lane 14/32",preempted
+112.66,fence,"drive 0.80,0.33 back inside",arrived
+121.17,cover,"drive 0.86,2.72 lane 14/32",arrived
+124.51,cover,"drive 0.95,2.72 shift 15/32",arrived
+126.98,cover,"drive 0.95,0.28 lane 16/32",preempted
+127.92,fence,"drive 0.96,2.67 back inside",arrived
+136.32,cover,"drive 0.95,0.28 lane 16/32",arrived
+137.82,relocalize,"look still",done
+141.83,relocalize,"turn_look -179deg attempt 2",done
+141.83,cover,"drive 1.05,0.28 shift 17/32",arrived
+144.33,cover,"drive 1.05,2.72 lane 18/32",preempted
+145.14,fence,"drive 1.03,0.33 back inside",arrived
+153.73,cover,"drive 1.05,2.72 lane 18/32",arrived
+156.95,cover,"drive 1.14,2.72 shift 19/32",arrived
+158.46,relocalize,"look still",done
+160.83,cover,"drive 1.14,0.28 lane 20/32",preempted
+161.97,fence,"drive 1.12,2.67 back inside",arrived
+170.26,cover,"drive 1.14,0.28 lane 20/32",arrived
+173.28,cover,"drive 1.24,0.28 shift 21/32",arrived
+177.50,cover,"drive 1.24,2.72 lane 22/32",preempted
+179.01,relocalize,"look still",done
+186.87,cover,"drive 1.24,2.72 lane 22/32",arrived
+189.95,cover,"drive 1.34,2.72 shift 23/32",arrived
+191.45,relocalize,"look still",done
+195.83,relocalize,"turn_look +148deg attempt 2",done
+207.75,cover,"drive 1.34,0.28 lane 24/32",arrived
+210.90,cover,"drive 1.43,0.28 shift 25/32",arrived
+213.41,cover,"drive 1.43,2.72 lane 26/32",preempted
+214.40,fence,"drive 1.51,0.33 back inside",arrived
+223.02,cover,"drive 1.43,2.72 lane 26/32",arrived
+226.16,cover,"drive 1.53,2.72 shift 27/32",arrived
+228.73,cover,"drive 1.53,0.28 lane 28/32",preempted
+229.75,fence,"drive 1.54,2.67 back inside",arrived
+238.09,cover,"drive 1.53,0.28 lane 28/32",arrived
+241.12,cover,"drive 1.62,0.28 shift 29/32",arrived
+243.57,cover,"drive 1.62,2.72 lane 30/32",preempted
+244.52,fence,"drive 1.64,0.33 back inside",arrived
+252.77,cover,"drive 1.62,2.72 lane 30/32",arrived
+255.93,cover,"drive 1.72,2.72 shift 31/32",arrived
+257.43,relocalize,"look still",done
+261.84,relocalize,"turn_look +152deg attempt 2",done
+266.35,cover,"drive 1.72,0.28 lane 32/32",preempted
+267.86,relocalize,"look still",done
+271.63,relocalize,"turn_look -55deg attempt 2",done
+281.39,cover,"drive 1.72,0.28 lane 32/32",arrived
+281.39,cover,"noop coverage 98.9%",done
+283.89,home,"drive 0.40,0.40 home",preempted
+287.56,fence,"drive 1.67,0.33 back inside",arrived
+294.79,home,"drive 0.40,0.40 home",arrived
+296.30,relocalize,"look still",done
+300.58,relocalize,"turn_look -69deg attempt 2",done
+305.60,home,"turn +90deg home heading",done

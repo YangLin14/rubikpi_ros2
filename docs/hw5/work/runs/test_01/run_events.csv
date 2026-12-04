@@ -1,0 +1,18 @@
+t,layer,action,result
+3.78,cover,"drive 0.26,0.26 lane 1/32",arrived
+5.29,relocalize,"look still",done
+9.41,relocalize,"turn_look -14deg attempt 2",done
+20.09,cover,"drive 0.26,2.74 lane 2/32",preempted
+21.61,relocalize,"look still",done
+25.42,relocalize,"turn_look +27deg attempt 2",done
+28.49,fence,"drive 0.31,2.66 back inside",arrived
+28.49,cover,"drive 0.26,2.74 lane 2/32",arrived
+28.49,cover,"drive 0.36,2.74 shift 3/32",arrived
+33.33,cover,"drive 0.36,0.26 lane 4/32",preempted
+34.85,relocalize,"look still",done
+41.37,cover,"drive 0.36,0.26 lane 4/32",arrived
+42.89,relocalize,"look still",done
+46.63,relocalize,"turn_look -32deg attempt 2",done
+46.63,cover,"drive 0.46,0.26 shift 5/32",arrived
+58.11,cover,"drive 0.46,2.74 lane 6/32",arrived
+59.62,relocalize,"look still",done

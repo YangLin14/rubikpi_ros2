@@ -1,0 +1,30 @@
+{
+  "kind": "measured",
+  "arena_sha256": "072eb4aad13990b9026c7016bb11bf266e32f0b5db162ff1eb91a7264808b396",
+  "lanes": 16,
+  "spacing_m": 0.096,
+  "max_spacing_m": 0.09999999999999999,
+  "path_length_m": 40.649705627484764,
+  "turns": 32,
+  "expected_time_s": 291.1280826693057,
+  "safe_rect_m": [
+    0.28,
+    0.28,
+    1.72,
+    2.7199999999999998
+  ],
+  "fence_rect_m": [
+    0.19,
+    0.19,
+    1.81,
+    2.81
+  ],
+  "guaranteed_rect_m": [
+    0.23000000000000004,
+    0.23000000000000004,
+    1.77,
+    2.7699999999999996
+  ],
+  "guaranteed_fraction_of_arena": 0.6519333333333333,
+  "unreachable_band_m": 0.23000000000000004
+}

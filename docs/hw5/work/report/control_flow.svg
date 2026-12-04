@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="540" viewBox="0 0 920 540">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#324553"/>
+    </marker>
+  </defs>
+  <rect width="920" height="540" fill="white"/>
+  <g font-family="sans-serif" fill="#182431">
+    <text x="20" y="30" font-size="19" font-weight="bold">HW5 control flow: localization feeding a subsumption stack</text>
+    <text x="20" y="50" font-size="12" fill="#4a5a66">The first active layer from the top acts. A higher layer's output suppresses (S) everything below it.</text>
+
+    <!-- sensors -->
+    <text x="20" y="82" font-size="12" font-weight="bold" fill="#4a5a66">SENSORS</text>
+    <rect x="20" y="90" width="170" height="52" rx="6" fill="#eef3f7" stroke="#324553"/>
+    <text x="32" y="112" font-size="13" font-weight="bold">Camera + tag_node</text>
+    <text x="32" y="130" font-size="11">AprilTag 36h11 range, bearing</text>
+    <rect x="20" y="158" width="170" height="52" rx="6" fill="#eef3f7" stroke="#324553"/>
+    <text x="32" y="180" font-size="13" font-weight="bold">IMU gyro</text>
+    <text x="32" y="198" font-size="11">yaw rate (motor_control)</text>
+    <rect x="20" y="226" width="170" height="52" rx="6" fill="#eef3f7" stroke="#324553"/>
+    <text x="32" y="248" font-size="13" font-weight="bold">Wheel command</text>
+    <text x="32" y="266" font-size="11">commanded forward speed</text>
+
+    <!-- EKF and state -->
+    <rect x="230" y="130" width="180" height="92" rx="6" fill="#e3eef7" stroke="#17628c" stroke-width="1.5"/>
+    <text x="242" y="153" font-size="13" font-weight="bold">EKF localization</text>
+    <text x="242" y="172" font-size="11">predict: gyro + speed</text>
+    <text x="242" y="188" font-size="11">update: tag range/bearing,</text>
+    <text x="242" y="204" font-size="11">NIS gate, measured 8-tag map</text>
+    <line x1="190" y1="116" x2="230" y2="150" stroke="#324553" stroke-width="1.5" marker-end="url(#a)"/>
+    <line x1="190" y1="184" x2="230" y2="178" stroke="#324553" stroke-width="1.5" marker-end="url(#a)"/>
+    <line x1="190" y1="252" x2="230" y2="206" stroke="#324553" stroke-width="1.5" marker-end="url(#a)"/>
+
+    <rect x="230" y="262" width="180" height="104" rx="6" fill="#e9f5ec" stroke="#2e8b57" stroke-width="1.5"/>
+    <text x="242" y="285" font-size="13" font-weight="bold">World model</text>
+    <text x="242" y="304" font-size="11">pose (x, y, θ) and σ</text>
+    <text x="242" y="320" font-size="11">virtual fence / safe rect</text>
+    <text x="242" y="336" font-size="11">coverage grid (swept if σ small)</text>
+    <text x="242" y="352" font-size="11">boustrophedon lane plan</text>
+    <line x1="320" y1="222" x2="320" y2="262" stroke="#324553" stroke-width="1.5" marker-end="url(#a)"/>
+    <line x1="410" y1="314" x2="452" y2="314" stroke="#324553" stroke-width="1.5" marker-end="url(#a)"/>
+    <text x="414" y="306" font-size="10" fill="#4a5a66">read</text>
+
+    <!-- layers -->
+    <text x="456" y="82" font-size="12" font-weight="bold" fill="#4a5a66">BEHAVIORS (high → low priority)</text>
+    <g font-size="11">
+      <rect x="456" y="90" width="236" height="52" rx="6" fill="#fbe9e7" stroke="#b3261e"/>
+      <text x="468" y="110" font-size="13" font-weight="bold">0 Halt</text>
+      <text x="468" y="128">time limit, or localization lost → stop</text>
+
+      <rect x="456" y="152" width="236" height="52" rx="6" fill="#f3e8f8" stroke="#8e44ad"/>
+      <text x="468" y="172" font-size="13" font-weight="bold">1 Relocalize</text>
+      <text x="468" y="190">σ &gt; 8 cm → stop, look, face most tags</text>
+
+      <rect x="456" y="214" width="236" height="52" rx="6" fill="#fdf0e3" stroke="#d9822b"/>
+      <text x="468" y="234" font-size="13" font-weight="bold">2 Fence (avoid)</text>
+      <text x="468" y="252">pose past virtual wall → drive back in</text>
+
+      <rect x="456" y="276" width="236" height="52" rx="6" fill="#e3eef7" stroke="#17628c"/>
+      <text x="468" y="296" font-size="13" font-weight="bold">3 Cover</text>
+      <text x="468" y="314">next lane end; then nearest uncovered cell</text>
+
+      <rect x="456" y="338" width="236" height="52" rx="6" fill="#e9f5ec" stroke="#2e8b57"/>
+      <text x="468" y="358" font-size="13" font-weight="bold">4 Home</text>
+      <text x="468" y="376">all covered → return to start pose</text>
+    </g>
+
+    <!-- suppression bus -->
+    <g stroke="#324553" stroke-width="1.5" fill="none">
+      <line x1="692" y1="116" x2="722" y2="116" marker-end="url(#a)"/>
+      <line x1="692" y1="178" x2="722" y2="178" marker-end="url(#a)"/>
+      <line x1="692" y1="240" x2="722" y2="240" marker-end="url(#a)"/>
+      <line x1="692" y1="302" x2="722" y2="302" marker-end="url(#a)"/>
+      <line x1="692" y1="364" x2="733" y2="364"/>
+      <line x1="733" y1="364" x2="733" y2="315"/>
+      <line x1="733" y1="289" x2="733" y2="253"/>
+      <line x1="733" y1="227" x2="733" y2="191"/>
+      <line x1="733" y1="165" x2="733" y2="129"/>
+      <line x1="733" y1="103" x2="733" y2="70"/>
+      <line x1="733" y1="70" x2="822" y2="70"/>
+      <line x1="822" y1="70" x2="822" y2="128" marker-end="url(#a)"/>
+    </g>
+    <g font-size="11" font-weight="bold" text-anchor="middle">
+      <circle cx="733" cy="116" r="12" fill="white" stroke="#324553" stroke-width="1.5"/><text x="733" y="120">S</text>
+      <circle cx="733" cy="178" r="12" fill="white" stroke="#324553" stroke-width="1.5"/><text x="733" y="182">S</text>
+      <circle cx="733" cy="240" r="12" fill="white" stroke="#324553" stroke-width="1.5"/><text x="733" y="244">S</text>
+      <circle cx="733" cy="302" r="12" fill="white" stroke="#324553" stroke-width="1.5"/><text x="733" y="306">S</text>
+    </g>
+
+    <!-- primitives and robot -->
+    <rect x="752" y="130" width="150" height="112" rx="6" fill="#eef3f7" stroke="#324553" stroke-width="1.5"/>
+    <text x="764" y="151" font-size="13" font-weight="bold">Motion primitives</text>
+    <text x="764" y="170" font-size="11">turn_to (in place)</text>
+    <text x="764" y="186" font-size="11">look (stop 1.5 s)</text>
+    <text x="764" y="202" font-size="11">drive_to: pure pursuit,</text>
+    <text x="764" y="218" font-size="11">PI heading, guard()</text>
+    <rect x="752" y="272" width="150" height="44" rx="6" fill="#eef3f7" stroke="#324553"/>
+    <text x="764" y="299" font-size="13" font-weight="bold">motor_control</text>
+    <line x1="827" y1="242" x2="827" y2="272" stroke="#324553" stroke-width="1.5" marker-end="url(#a)"/>
+    <rect x="752" y="346" width="150" height="44" rx="6" fill="#f4f6f8" stroke="#324553"/>
+    <text x="764" y="373" font-size="13" font-weight="bold">Rover in arena</text>
+    <line x1="827" y1="316" x2="827" y2="346" stroke="#324553" stroke-width="1.5" marker-end="url(#a)"/>
+
+    <!-- guard: layers 0-2 can stop a running drive -->
+    <path d="M 450 92 L 442 92 L 442 264 L 450 264" stroke="#b3261e" stroke-width="1.5" stroke-dasharray="5 3" fill="none"/>
+    <text x="436" y="178" font-size="10" fill="#b3261e" text-anchor="middle" transform="rotate(-90 436 178)">interrupt a drive (guard)</text>
+
+    <!-- physical feedback -->
+    <path d="M 827 390 L 827 430 L 105 430 L 105 278" stroke="#7a8791" stroke-width="1.5" stroke-dasharray="6 4" fill="none" marker-end="url(#a)"/>
+    <text x="300" y="448" font-size="11" fill="#4a5a66">physical feedback: the motion changes what the IMU and camera measure</text>
+
+    <g font-size="11" fill="#4a5a66">
+      <text x="20" y="484">Red bracket: while a drive runs, drive_to calls guard() every control tick. It re-checks the interrupt</text>
+      <text x="20" y="500">conditions of Halt, Relocalize and Fence and stops the drive at once if one fires, so a high-priority behavior</text>
+      <text x="20" y="516">never waits for a lane to finish. After each primitive the arbiter re-selects the top active layer.</text>
+    </g>
+  </g>
+</svg>

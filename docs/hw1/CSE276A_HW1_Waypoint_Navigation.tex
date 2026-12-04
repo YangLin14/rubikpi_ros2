@@ -1,0 +1,155 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{titling}
+\setlength{\droptitle}{-3.5cm}
+\setlength{\parskip}{2pt}
+\setlist{nosep, leftmargin=1.5em}
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+\title{CSE 276A HW1: Waypoint Navigation}
+\author{Fong Yu Lin, Vanshik Nikunj Waghela}
+\date{16 October 2026}
+
+\begin{document}
+\maketitle
+\vspace{-1.5cm}
+
+\section{Video}
+
+\url{https://youtu.be/189XVaLgCpw?si=ek8AVvpiOvj4hXzN}
+
+\section{What is the challenge}
+
+The rover has to drive autonomously through these waypoints $(x, y, \theta)$, in meters and radians:
+\[
+(0,0,0) \to (1,0,0) \to (1,1,1.57) \to (2,1,0) \to (2,2,-1.57) \to (1,1,-0.78) \to (0,0,0)
+\]
+$x$ is forward from the start, $y$ is to the left, and $\theta$ is the heading, we set that the counter-clockwise is positive. For this robot, we can only send it two wheel commands $(L, R) \in [-1, 1]$ on \texttt{/motor\_commands}, and the only sensor I get back is an IMU on \texttt{/imu\_data} which does not work accurately. There are no wheel encoders and no camera feedback.
+
+We found it's hard to let the robot drive autonomously when the robot itself has no idea where it is. A wheel command is not a speed, there is a deadband where nothing moves (probably due to high friction), the two wheels are not identical, and we have to get from ``send numbers to the motors'' to ``end up at $(2, 2)$ facing $-90^\circ$''.
+
+\section{Algorithm}
+
+We decided to use the strategy \textbf{turn $\to$ drive $\to$ turn}. If the robot is at $(x, y)$ and the next waypoint is $(x_g, y_g, \theta_g)$:
+\begin{align*}
+d &= \sqrt{(x_g - x)^2 + (y_g - y)^2}, &
+\phi &= \operatorname{atan2}(y_g - y,\; x_g - x), &
+e &= \operatorname{wrap}(\phi - \hat\theta)
+\end{align*}
+where $d$ is the distance to drive, $\phi$ is the direction to face before driving, $\hat\theta$ is my current heading estimate, and $e$ is the heading error. $\operatorname{wrap}(a) = \operatorname{atan2}(\sin a, \cos a)$ keeps angles in $(-\pi, \pi]$ so the robot always turns the short way (e.g.\ $350^\circ$ becomes $-10^\circ$). Then:
+\begin{enumerate}
+  \item Turn in place until the heading is $\phi$.
+  \item Drive straight for $d$ meters while holding heading $\phi$.
+  \item Turn in place until the heading is $\theta_g$.
+\end{enumerate}
+After each run, we just assume the robot reached $(x_g, y_g)$ and use it as the start of the next run. We picked this over driving curves because each motion only needs one kind of calibration (straight speed or turning), and every waypoint in this task is reachable with straight lines anyway.
+
+\section{What is missing, and how we determined it (calibration)}
+
+The algorithm needs two things the robot doesn't give us: \textbf{how far it went} and \textbf{which way it is facing}. We wrote \texttt{calibrate.py}, which runs fixed $(L, R)$ for a fixed time and logs the IMU, then measured the result with a ruler and our eyes.
+
+\textbf{Distance: from time.} With no encoders, distance is open loop: $t = d / v$. We start by testing certain speed commands for certain amount of times, how far does the robot reach and turn.
+\begin{itemize}
+  \item $0.2$ for 2\,s: 42, 42.5, 43\,cm $\Rightarrow 0.213$\,m/s.
+  \item $0.3$ for 2\,s: 76, 75, 75\,cm $\Rightarrow v = 0.377$\,m/s. Check: 2.65\,s drove exactly 1.00\,m.
+  \item A line through these gives $v \approx 1.64\,u - 0.116$ ($u$ = wheel command), so the deadband is about $u \approx 0.07$. Indeed $0.07$ didn't move and $0.08$ barely did.
+  \item Without feedback it drifts left, so the right wheel is a bit faster.
+\end{itemize}
+We use $u = 0.3$ for driving: fast enough to be well out of the deadband, slow enough to be repeatable.
+
+\textbf{Turning: the command has to be big.} In place ($-u, +u$): $0.3$ barely moves, $0.35$ is inconsistent, $0.4$--$0.45$ often won't start from rest, and $0.5$ turns reliably ($\sim 190^\circ$ in 1\,s). So we turn at $0.5$.
+
+\textbf{Heading: which sensor to trust.} The IMU gives a fused yaw, but it was clearly wrong while turning: it read $502^\circ$ for a $\sim 190^\circ$ turn, gave $348^\circ$ and $19^\circ$ on two runs of the same test, and drifted back $\sim 30^\circ$ after the robot stopped (probably the motors messing with the magnetometer). The raw gyro $z$ rate was fine, so we integrate it ourselves:
+\[
+\hat\theta_{k+1} = \operatorname{wrap}\!\big(\hat\theta_k + s\,(\omega_k - b)\,\Delta t\big)
+\]
+where $\omega_k$ is the gyro $z$ reading (converted to rad/s), $b$ is the gyro bias averaged over 2\,s standing still at startup, $\Delta t$ is the time between IMU samples, and $s$ is a scale factor. Turning 4\,s at $(0, 0.5)$ gave $369.1^\circ$, $377.0^\circ$, $379.3^\circ$ from the gyro, matching what we measured on the floor, so $s = 1.0$.
+
+\textbf{A timing bug we found.} Our first turn test was off by up to $+24^\circ$, and on one run the gyro said $+3.8^\circ$ while the robot was really $\sim 50^\circ$ off. The cause was \texttt{motor\_control.py} reading the serial port with \texttt{read(1024)}, which delivered IMU messages in bursts of 4--5 every $\sim 0.09$\,s. Using each message's arrival gap as $\Delta t$ was then wrong, and it added $\sim 0.1$\,s of latency. We changed it to \texttt{read(in\_waiting or 1)} and use a running average $\Delta t \leftarrow 0.98\,\Delta t + 0.02\,\text{gap}$ (about 48.5\,Hz).
+
+\section{Resulting solution}
+
+\textbf{Turning.} Turn at $\pm 0.5$ until $|e| < 15^\circ$ (the lead angle makes up for the robot coasting after it stops), wait 0.3\,s, then nudge with 0.12\,s pulses until $|e| < 5^\circ$. It gives up after 8 steps or 5\,s so it can't spin forever.
+
+\textbf{Driving straight (P control on heading).} Drive for $t = d / v$ seconds while correcting heading:
+\[
+c = \operatorname{clip}(K_p\, e,\ -0.1,\ 0.1), \qquad L = u - c, \qquad R = u + c
+\]
+where $u = 0.3$ is the base command, $e$ is the heading error, $K_p = 0.3$, and $c$ is the correction. If the robot drifts right ($e > 0$), the right wheel speeds up and the left slows down, which steers it back. The clip keeps one wheel from dropping into the deadband.
+
+\begin{center}
+\small
+\begin{tabular}{llll}
+\toprule
+Parameter & Value & Parameter & Value \\
+\midrule
+Drive command $u$ & 0.3 & Turn command & 0.5 \\
+Drive speed $v$ & 0.377 m/s & Turn lead / tolerance & $15^\circ$ / $5^\circ$ \\
+$K_p$ / max correction & 0.3 / 0.1 & Pulse / settle time & 0.12 s / 0.3 s \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Code} (\href{https://github.com/YangLin14/rubikpi_ros2}{github.com/YangLin14/rubikpi\_ros2}, package \texttt{robot\_control}):
+\begin{itemize}
+  \item \texttt{waypoint\_navigator.py}: the whole algorithm above. Subscribes to \texttt{/imu\_data}, publishes \texttt{/motor\_commands}, and can read waypoints from a text file.
+  \item \texttt{calibrate.py}: runs $(L, R)$ for a set time and prints gyro and yaw turn angles.
+  \item \texttt{ssh\_keyboard\_control.py}: hold-to-drive teleop that works over SSH.
+  \item \texttt{motor\_control.py}: the serial read fix.
+\end{itemize}
+
+\section{Test results}
+
+We tested in steps before running the full path:
+
+\begin{center}
+\small
+\begin{tabular}{p{3.2cm}p{5.6cm}p{5.4cm}}
+\toprule
+Test & Result & What we changed \\
+\midrule
+First run, 1\,m & 1.00\,m in 2.65\,s, very straight, $-2.8^\circ$ & Nothing, it worked \\
+Turns v1 & Errors $+23.6^\circ$, $+11.8^\circ$, $-3.0^\circ$, $-3.8^\circ$ & Turn cmd 0.5, $15^\circ$ lead, serial/$\Delta t$ fix \\
+Turns v2 & $-1.5^\circ$, $-0.4^\circ$, $-1.0^\circ$, $-0.1^\circ$, but pulses overshot back and forth & Tolerance $4^\circ \to 5^\circ$, pulse $0.15 \to 0.12$\,s \\
+Turns v3 & $+2.3^\circ$, $+1.5^\circ$, $-2.5^\circ$, $+1.8^\circ$, no oscillation & Final settings \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Full HW1 run} (gyro bias $-0.63^\circ$/s). Heading at each waypoint from the gyro:
+
+\begin{center}
+\small
+\begin{tabular}{cccc}
+\toprule
+Waypoint & Target $\theta$ & Final heading & Error \\
+\midrule
+$(1, 0)$ & $0^\circ$ & $+2.9^\circ$ & $-2.9^\circ$ \\
+$(1, 1)$ & $+90^\circ$ & $+93.1^\circ$ & $-3.1^\circ$ \\
+$(2, 1)$ & $0^\circ$ & $+2.9^\circ$ & $-2.9^\circ$ \\
+$(2, 2)$ & $-90^\circ$ & $-94.0^\circ$ & $+4.1^\circ$ \\
+$(1, 1)$ & $-45^\circ$ & $-45.4^\circ$ & $+0.7^\circ$ \\
+$(0, 0)$ & $0^\circ$ & $-4.0^\circ$ & $+4.0^\circ$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+All six headings ended within $\pm 4.1^\circ$, and the robot came back close to the start. Total driving time was 18.1\,s (four 1\,m legs at 2.65\,s and two $\sqrt{2}$\,m legs at 3.75\,s).
+
+\textbf{Comments on performance.}
+\begin{itemize}
+  \item \textbf{Turns are good.} Gyro integration plus pulses gets within the $5^\circ$ tolerance every time.
+  \item \textbf{Straight legs drift about $+3^\circ$ left.} This is the steady-state error of P control: the right wheel is $\sim 10\%$ faster, so the robot needs a constant correction $c \approx 0.016$, and P control can only make that if an error $e = c / K_p \approx 3^\circ$ stays. Adding an integral term (PI) would remove it.
+  \item \textbf{Position is open loop.} Only heading has feedback. Distance comes from time $\times$ speed, so errors from wheel slip, battery level, and the floor add up over the path, and the robot can't tell. Gyro drift also adds up because the heading is never reset by an absolute reference.
+  \item \textbf{Improvements:} PI control while driving, recalibrating speed when the battery drops, and an absolute sensor (camera landmarks) to correct position.
+\end{itemize}
+
+\section{Credits}
+
+We used Claude to help us learn and complete this assignment.
+
+\end{document}

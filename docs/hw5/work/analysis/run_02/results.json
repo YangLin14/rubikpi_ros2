@@ -1,0 +1,45 @@
+{
+  "source": "rover",
+  "status": "completed",
+  "duration_s": 305.73,
+  "estimated": {
+    "coverage_guaranteed_rect": 0.9893333333333333,
+    "coverage_arena": 0.7404166666666666,
+    "max_sigma_m": 0.1048496542674319,
+    "min_fence_gap_m": -0.1616,
+    "path_length_m": 50.90919552239856
+  },
+  "sightings_used": 565,
+  "sightings_rejected": 13,
+  "layer_time_s": {
+    "start": 0.03,
+    "cover": 225.4599999999969,
+    "relocalize": 46.21000000000015,
+    "fence": 19.22999999999996,
+    "home": 14.800000000000011
+  },
+  "coverage_milestones_s": {
+    "50%": 134.13,
+    "90%": 234.93,
+    "95%": 249.13
+  },
+  "lane_cross_track_m": {
+    "median": 0.012199999999999989,
+    "p95": 0.040200000000000014,
+    "max": 0.05410000000000004,
+    "samples": 1174
+  },
+  "controller": {
+    "status": "completed",
+    "fence_interrupts": 11,
+    "cleanup_goals": 0,
+    "lane_waypoints_skipped": [],
+    "layer_counts": {
+      "halt": 0,
+      "relocalize": 17,
+      "fence": 12,
+      "cover": 47,
+      "home": 3
+    }
+  }
+}

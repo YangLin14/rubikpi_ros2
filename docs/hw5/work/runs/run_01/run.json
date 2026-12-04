@@ -1,0 +1,7 @@
+{
+  "source": "rover",
+  "look_only": false,
+  "status": "failed",
+  "arena_sha256": "d04e1fdb5e4997c71ba77a926a27389cdc9d561dffdf9a5df802257c3fccd2f1",
+  "exit_code": 1
+}

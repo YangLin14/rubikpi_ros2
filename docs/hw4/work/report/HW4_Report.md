@@ -1,6 +1,6 @@
 # CSE 276A Homework 4: Path Planning
 
-**Fong-Yu Lin · TSN 200057839**
+**Fong-Yu Lin**
 
 Distance and safety video links pending.
 

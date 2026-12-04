@@ -33,6 +33,7 @@ setup(
             'waypoint_navigator = robot_control.waypoint_navigator:main',
             'ekf_navigator = robot_control.ekf_navigator:main',
             'slam_navigator = robot_control.slam_navigator:main',
+            'coverage_navigator = robot_control.coverage_navigator:main',
             'velocity_control = robot_control.velocity_control:main',
         ],
     },

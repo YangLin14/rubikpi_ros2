@@ -1,0 +1,30 @@
+{
+  "kind": "example",
+  "size_m": [3.048, 3.048],
+  "start": [0.4, 0.4, 0.0],
+  "robot_radius_m": 0.16,
+  "tracking_margin_m": 0.1,
+  "fence_margin_m": 0.03,
+  "tool_width_m": 0.2,
+  "cross_track_m": 0.04,
+  "cell_m": 0.05,
+  "sigma_relocalize_m": 0.06,
+  "max_time_s": 900,
+  "coverage_goal": 0.97,
+  "max_cleanup_goals": 30,
+  "return_home": true,
+  "landmarks": {
+    "tag_0": {"position": [0.5, 0.0], "wall": "bottom", "figure": "LM2"},
+    "tag_1": {"position": [1.524, 0.0], "wall": "bottom", "figure": "LM1"},
+    "tag_2": {"position": [2.548, 0.0], "wall": "bottom", "figure": "LM2"},
+    "tag_3": {"position": [3.048, 0.5], "wall": "right", "figure": "LM1"},
+    "tag_4": {"position": [3.048, 1.524], "wall": "right", "figure": "LM2"},
+    "tag_5": {"position": [3.048, 2.548], "wall": "right", "figure": "LM1"},
+    "tag_6": {"position": [2.548, 3.048], "wall": "top", "figure": "LM1"},
+    "tag_7": {"position": [1.524, 3.048], "wall": "top", "figure": "LM2"},
+    "tag_8": {"position": [0.5, 3.048], "wall": "top", "figure": "LM1"},
+    "tag_9": {"position": [0.0, 2.548], "wall": "left", "figure": "LM1"},
+    "tag_10": {"position": [0.0, 1.524], "wall": "left", "figure": "LM2"},
+    "tag_11": {"position": [0.0, 0.5], "wall": "left", "figure": "LM1"}
+  }
+}

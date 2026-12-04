@@ -1,0 +1,455 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{subcaption}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\hd}[2]{\begin{tabular}[b]{@{}c@{}}#1\\#2\end{tabular}}
+
+\title{CSE 276A Homework 5: Roomba-Style Coverage}
+\author{Fong-Yu Lin TSN: 200057839}
+\date{December 6, 2026}
+
+\begin{document}
+\maketitle
+
+\textbf{Video:} {https://youtu.be/LFrsJm3epuU?si=Sl1TLkGZU-8o097x}
+
+\section{Setup and ground-truth map}
+
+I set up the area in my room, in the same space as HW3 and HW4. I could only fit
+a $2 \times 3$\,m rectangle, so the arena is smaller than the
+$10 \times 10$\,ft ($3.05 \times 3.05$\,m) in the handout. The code takes the
+arena size as a parameter, and I also ran it in simulation on the full
+$10 \times 10$\,ft square. There is no obstacle inside the arena, as in the
+handout figure.
+
+The world frame has its origin at one corner of the rectangle, $x$ along the
+2\,m side and $y$ along the 3\,m side. The rover position is its turning
+center. The run starts at $(0.40, 0.40)$ facing $+y$.
+
+There are twelve landmarks, three per side, in the LM1/LM2 pattern of the
+handout:
+\begin{itemize}
+  \item \textbf{LM1: eight AprilTags.} These are the 36h11 tags with ids 0 to 3
+  from HW3 and HW4, with a 15.1\,cm black square, two copies of each id. They
+  stand 5\,cm outside the tape. The two copies of an id are on opposite walls,
+  at least 2.1\,m apart, so the HW4 data association (lowest normalized
+  innovation squared) can tell them apart.
+  \item \textbf{LM2: the four HW2 objects.} These are the water bottle, toilet
+  paper, cereal box and dog plushie. They are placed for the layout but left out
+  of the EKF map. In the first rover test they caused every rejected sighting
+  (Section~\ref{sec:development}).
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lllccc}
+\toprule
+Landmark & Detector label & Wall & $x$ (m) & $y$ (m) & In EKF \\
+\midrule
+tag 0 & \texttt{tag\_0} & bottom & 0.500 & $-0.050$ & yes \\
+cereal box & \texttt{cereal\_box} & bottom & 1.000 & $-0.070$ & no \\
+tag 1 & \texttt{tag\_1} & bottom & 1.500 & $-0.050$ & yes \\
+tag 2 & \texttt{tag\_2} & right & 2.050 & 0.750 & yes \\
+toilet paper & \texttt{toilet\_paper} & right & 2.085 & 1.500 & no \\
+tag 3 & \texttt{tag\_3} & right & 2.050 & 2.250 & yes \\
+tag 0 (second copy) & \texttt{tag\_0} & top & 1.500 & 3.050 & yes \\
+water bottle & \texttt{water\_bottle} & top & 1.000 & 3.083 & no \\
+tag 1 (second copy) & \texttt{tag\_1} & top & 0.500 & 3.050 & yes \\
+tag 2 (second copy) & \texttt{tag\_2} & left & $-0.050$ & 2.250 & yes \\
+dog plushie & \texttt{dog\_plushie} & left & $-0.085$ & 1.500 & no \\
+tag 3 (second copy) & \texttt{tag\_3} & left & $-0.050$ & 0.750 & yes \\
+\bottomrule
+\end{tabular}
+\caption{Landmark positions. Tags are at the center of the printed square;
+objects are at the center of the base.}
+\label{tab:landmarks}
+\end{table}
+
+\section{Architecture}
+
+The rover has no sensor for walls or obstacles, so every boundary is a virtual
+wall drawn in the localization frame. Situational awareness then depends
+entirely on the pose estimate, and on knowing how uncertain that estimate is.
+The system has two parts:
+\begin{itemize}
+  \item \textbf{Localization, from HW2 to HW4.} An EKF on $(x, y, \theta)$
+  predicts from the gyro and the commanded speed. It updates with AprilTag range
+  and bearing against the measured map, behind a chi-square gate. Sightings are
+  skipped during a turn, and for 0.5\,s after a turn or stop, because each camera
+  frame is about 0.3\,s old.
+  \item \textbf{A subsumption stack of five behaviors.} The layers are ordered by
+  priority. The highest active layer acts, and its output suppresses everything
+  below it (Figure~\ref{fig:flow}).
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{control_flow.png}
+  \caption{Control flow. Halt, Relocalize and Fence can also stop a drive in
+  progress (red bracket).}
+  \label{fig:flow}
+\end{figure}
+
+I chose subsumption for three reasons:
+\begin{itemize}
+  \item \textbf{Safety does not depend on the coverage logic.} Fence and
+  Relocalize know nothing about lanes, so the virtual wall holds whatever Cover
+  decides.
+  \item \textbf{Layers can be added and tested one at a time.} Cover alone is a
+  lawnmower. Fence adds the walls, Relocalize adds awareness of the robot's own
+  uncertainty, and Home adds docking. I tested each in simulation before the
+  rover runs.
+  \item \textbf{Interrupts are fast.} One lane takes about 8\,s. During a drive,
+  the motion primitive calls \texttt{guard()} on every control tick. That call
+  checks the interrupt conditions of Halt, Relocalize and Fence, and stops the
+  drive as soon as one of them fires.
+\end{itemize}
+
+\section{Behaviors}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{p{2.2cm}p{5.6cm}p{6.2cm}}
+\toprule
+Layer & Fires when & Action \\
+\midrule
+0 Halt & the run time exceeds the limit, or Relocalize gives up & stop the
+run and save the logs \\
+1 Relocalize & position $\sigma = \sqrt{\sigma_x^2 + \sigma_y^2} > 8$\,cm.
+Releases below 6\,cm; cuts a running drive only above 10.4\,cm. & stop and
+look for 1.5\,s. If $\sigma$ is still high, turn to the heading where the map
+predicts the most tags in view, and look again. After 6 attempts, give up. \\
+2 Fence & the estimate is outside the fence rectangle, or will be within the
+stopping distance along its heading & drive straight back to 5\,cm inside the
+safe rectangle \\
+3 Cover & lanes remain, or estimated coverage is below 97\% & drive to the next
+lane end. After the last lane, drive to the nearest uncovered cell. \\
+4 Home & coverage is done & drive to the start and turn to the start
+heading \\
+\bottomrule
+\end{tabular}
+\caption{The five layers, highest priority first.}
+\end{table}
+
+\paragraph{Virtual walls.} Three nested rectangles are inset from the tape:
+\begin{itemize}
+  \item The \emph{fence} is the virtual wall, at the robot radius plus 3\,cm.
+  \item The \emph{safe} rectangle holds every goal, at the robot radius plus
+  12\,cm. The 9\,cm between safe and fence absorbs ordinary tracking error
+  without false alarms.
+  \item The \emph{guaranteed} rectangle is the area the lane plan covers provably
+  (Section~\ref{sec:guarantee}).
+\end{itemize}
+
+\paragraph{Lane plan.} The lanes run back and forth (boustrophedon) along the
+longer side, from the corner nearest the start. Lanes along the long side mean
+fewer turns, and each turn costs a stop and 1.5\,s of looking. The spacing comes
+from the coverage bound in Section~\ref{sec:guarantee}: the car is 18\,cm wide,
+which gives 16 lanes, 9.6\,cm apart (Figure~\ref{fig:plan}).
+
+\paragraph{Motion primitives.} The rover node and the simulator implement the
+same three primitives, so both run the same controller code.
+\begin{itemize}
+  \item \texttt{turn\_to} turns in place in one continuous motion, as in HW4,
+  then stops and looks. A turn larger than $150^\circ$ is split in two.
+  \item \texttt{look} stands still for 1.5\,s and fuses sightings.
+  \item \texttt{drive\_to} follows the lane line rather than steering at the lane
+  end. Pure pursuit with a 0.5\,m lookahead picks the heading. A PI controller
+  steers to it; its integral term learns the leftover wheel trim, so a long lane
+  does not curve.
+\end{itemize}
+
+\paragraph{Coverage grid.} The arena is divided into 5\,cm cells. The footprint
+is a disk the width of the car, swept along the EKF pose. A cell counts as
+covered only while $\sigma \le 8$\,cm, so the rover never claims area it cannot
+place. After the lanes, Cover visits the remaining uncovered cells, nearest
+first: at most twice per cell and at most 30 goals in total.
+
+\paragraph{Localization changes for minute-long runs.} HW4 runs lasted 15 to
+22\,s; a coverage run lasts about 5 minutes. Two HW4 rules had to change:
+\begin{itemize}
+  \item \textbf{Rejected sightings.} HW4 aborted after three rejected sightings
+  in a row. Now that event widens the covariance by 8\,cm and $10^\circ$, which
+  hands control to Relocalize and lets the next sightings correct the estimate.
+  The run aborts only if this happens a fifth time.
+  \item \textbf{Frozen-gyro check.} HW4 treats five identical gyro samples as a
+  frozen IMU and adds heading noise. This check is now off while the wheels are
+  stopped, because a still gyro legitimately repeats its reading.
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.55\linewidth]{planned.png}
+  \caption{Planned lanes, virtual fence (red), safe rectangle (gray) and
+  guaranteed area (green).}
+  \label{fig:plan}
+\end{figure}
+
+\section{Results}
+\label{sec:results}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lc}
+\toprule
+Parameter & Value \\
+\midrule
+Robot radius $r$ & 0.16\,m \\
+Tool width $w$ (car width) & 0.18\,m \\
+Cross-track bound $e$ & 0.04\,m \\
+Tracking margin $m$ & 0.12\,m \\
+Fence margin & 0.03\,m \\
+Lanes and spacing & 16, 0.096\,m \\
+Planned path length & 40.6\,m \\
+Guaranteed rectangle & $[0.23, 1.77] \times [0.23, 2.77]$\,m (65.2\% of the floor) \\
+\bottomrule
+\end{tabular}
+\caption{Plan parameters.}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.62\linewidth]{coverage.png}
+  \caption{The rover run. Green cells are swept by the EKF pose. The path is
+  colored by the layer in control; the thin dashed lines are the planned
+  lanes.}
+  \label{fig:coverage}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.7\linewidth]{coverage_time.png}
+  \caption{Coverage of the guaranteed area over time.}
+  \label{fig:time}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lc}
+\toprule
+Metric & Value \\
+\midrule
+Status & completed, back at the start pose \\
+Duration & 306\,s \\
+Coverage of the guaranteed area (EKF) & 98.9\% \\
+Coverage of the whole floor (EKF) & 74.0\% \\
+Time to 50\% / 90\% / 95\% & 134 / 235 / 249\,s \\
+Path length (EKF) & 50.9\,m \\
+Cross-track error from lanes, median / 95th percentile & 1.2 / 4.0\,cm \\
+Sightings fused / rejected & 565 / 13 \\
+Time in Cover / Relocalize / Fence / Home & 225 / 46 / 19 / 15\,s \\
+Times Relocalize / Fence took over & 17 / 12 \\
+Lane goals skipped, cleanup goals & 0, 0 \\
+\bottomrule
+\end{tabular}
+\caption{The recorded rover run. Cross-track error is the EKF distance from the
+lane line while driving a lane, excluding the last 15\,cm at each end.}
+\end{table}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Metric & Mean & Min & Max \\
+\midrule
+True coverage, guaranteed area & 100.0\% & 99.9\% & 100.0\% \\
+True coverage, whole floor & 69.9\% & 68.1\% & 72.0\% \\
+Time (s) & 240 & 235 & 250 \\
+Largest EKF error (cm) & 6.2 & 5.1 & 9.7 \\
+Closest body-to-wall gap (cm) & 8.6 & 6.8 & 10.3 \\
+\bottomrule
+\end{tabular}
+\caption{The same plan in simulation, 12 runs, all completed. The simulator
+knows the true pose, so its coverage is measured, not estimated.}
+\end{table}
+
+The rover covered 98.9\% of the guaranteed area in 306\,s and returned to its
+start pose without touching a landmark or crossing the tape.
+\begin{itemize}
+  \item \textbf{Coverage.} No lane goal was skipped and no cleanup trip was
+  needed, so the lanes alone gave full coverage. The whole floor reached
+  74.0\%, above the 65.2\% the guarantee promises, because the footprint also
+  sweeps part of the band along the walls.
+  \item \textbf{Tracking.} The 95th-percentile lane-following error, 4.0\,cm,
+  matches the $e = 4$\,cm I assumed when spacing the lanes.
+  \item \textbf{Behaviors.} Cover was in control 74\% of the time. Relocalize
+  took over 17 times and Fence 12 times, and 18 of those 22 takeovers happened
+  within 0.5\,m of the top or bottom wall, at lane ends. There the nearest tags
+  are close and at steep angles, and the estimate jumped by up to 12\,cm when the
+  rover stopped. Fence answered by driving back in, so the jumps cost time but
+  no contact.
+  \item \textbf{Time.} The run took 28\% longer than the simulated mean (240\,s),
+  mostly in those lane-end stops, which the simulator does not reproduce.
+\end{itemize}
+
+\section{Development on the rover}
+\label{sec:development}
+
+Three runs led to the final one, and each failure traced to a specific cause.
+\begin{itemize}
+  \item \textbf{60\,s test: aborted at 63\,s.}
+  \begin{itemize}
+    \item \emph{Cause.} Every rejected sighting came from a YOLO object. The water
+    bottle read 14\,cm short at 2.75\,m, beyond the 2\,m range the HW2 range
+    model was fitted to, and the dog plushie and cereal box were detected where
+    they were not. The bottle's bias pulled the estimate 6\,cm toward the top
+    wall. Once the estimate was off but still confident, correct tag sightings
+    failed the gate, and three in a row stopped the run.
+    \item \emph{Fix.} I took the objects out of the EKF map, and three
+    rejections now widen the covariance instead of aborting.
+  \end{itemize}
+  \item \textbf{First full run: aborted at 193\,s, after 21 of 32 lane goals and
+  71\% coverage.} There were two causes, and the map needed one correction.
+  \begin{itemize}
+    \item \emph{A $180^\circ$ turn.} Relocalize asked for a turn of exactly
+    $180^\circ$. At $\pm 180^\circ$, the sign that picks the turn direction and
+    the sign in the loop's stop test disagreed, so the loop exited without moving
+    and the turn check aborted the run. Fix: split turns larger than
+    $150^\circ$.
+    \item \emph{The frozen-gyro check.} It fired while the rover stood still and
+    added about $11^\circ$/s of heading uncertainty during every look, which
+    kept re-triggering Relocalize. Fix: skip the check while the wheels are
+    stopped.
+    \item \emph{The map.} The tags are 5\,cm outside the tape, not 3.5\,cm as in
+    HW4. I fit the rover pose to a stationary check with the corrected map; the
+    fit leaves 1.2\,cm of range error, and adding a range-scale factor did not
+    improve it.
+  \end{itemize}
+  \item \textbf{Final run: completed} (Section~\ref{sec:results}).
+\end{itemize}
+
+\section{Coverage guarantee (extra credit)}
+\label{sec:guarantee}
+
+\paragraph{Setup.} The quantities are:
+\begin{itemize}
+  \item $W \times H$ is the arena, here $2.0 \times 3.0$\,m.
+  \item $r = 0.16$\,m is the robot radius and $m = 0.12$\,m the tracking margin.
+  Let $a = r + m$.
+  \item $w = 0.18$\,m is the tool width, the width of the car.
+  \item $e$ is a bound on the true cross-track error.
+\end{itemize}
+The lanes run along $y$ at
+\[
+  x_k = a + k s, \quad k = 0, \dots, n, \qquad
+  n = \left\lceil \frac{W - 2a}{w - 2e} \right\rceil, \qquad
+  s = \frac{W - 2a}{n} \le w - 2e,
+\]
+and each lane runs from $y = a$ to $y = H - a$.
+
+\paragraph{Claim.} Suppose that along every lane the true path of the turning
+center stays within $e$ of the lane, and reaches each lane end within $e$
+along the lane. Then every point of
+\[
+  G = [a - (\tfrac{w}{2} - e),\; W - a + (\tfrac{w}{2} - e)] \times
+      [a - (\tfrac{w}{2} - e),\; H - a + (\tfrac{w}{2} - e)]
+\]
+lies within $w/2$ of the path, so the footprint covers it.
+
+\paragraph{Proof.} Take a point $p \in G$.
+\begin{itemize}
+  \item \emph{Between lanes $k$ and $k+1$.} The nearer lane is at most $s/2$
+  away in $x$. At the height of $p$ the path is within $e$ of that lane, so
+  $p$ is at most $s/2 + e \le (w - 2e)/2 + e = w/2$ from the path.
+  \item \emph{Outside the first lane.} The distance is at most
+  $(a - p_x) + e \le (w/2 - e) + e = w/2$. The last lane is symmetric.
+  \item \emph{Past a lane end.} The same argument holds, using the along-lane
+  bound instead. \hfill $\square$
+\end{itemize}
+
+$G$ covers
+\[
+  \frac{(W - 2a + w - 2e)(H - 2a + w - 2e)}{WH} = 65.2\%
+\]
+of this arena, and 72\% of a $10 \times 10$\,ft square with the same
+parameters. The band left out is $a - w/2 + e = 23$\,cm wide along each wall.
+It is excluded on purpose: the footprint plus the tracking margin cannot enter
+it without risking contact with the landmarks.
+
+\paragraph{Termination.} The controller always stops in finite time:
+\begin{itemize}
+  \item each of the $2(n+1)$ lane goals is dropped after 3 short drives or 4
+  interruptions;
+  \item cleanup is capped at 30 goals, with at most 2 tries per cell;
+  \item Relocalize gives up after 6 attempts, and covariance recovery after 4;
+  \item Halt stops the run at the time limit.
+\end{itemize}
+The expected duration is $L/v + N_{\text{turns}}(t_{\text{turn}} +
+t_{\text{look}})$, where $L$ is the planned path length and $v = 0.31$\,m/s.
+
+\paragraph{Checking the assumption.} The claim needs the \emph{true} path within
+$e$ of each lane, so $e$ must cover both the estimation error and the control
+error.
+\begin{itemize}
+  \item \emph{On the rover,} the EKF cross-track error over all lane driving was
+  1.2\,cm median and 4.0\,cm at the 95th percentile (1174 samples). That matches
+  $e = 4$\,cm.
+  \item \emph{Before each drive,} Relocalize keeps $\sigma$ under 8\,cm.
+  \item \emph{A check that does not depend on $e$.} Cover does not finish until
+  the grid swept by the EKF pose reaches the goal. If the estimate is within
+  $\delta$ of the truth, the true swept area contains the estimated sweep shrunk
+  by $\delta$. In simulation, where the true pose is known, estimated and true
+  coverage agree to within 1\%.
+\end{itemize}
+
+\section{Discussion and limitations}
+
+\begin{itemize}
+  \item \textbf{The walls are virtual.} A wrong map, or a confident but wrong
+  EKF, moves the walls with it. The NIS gate and the covariance recovery are the
+  only defenses, which is why the map had to be right to the centimeter
+  (Section~\ref{sec:development}).
+  \item \textbf{The estimate jumps at lane ends.} Near the top and bottom walls
+  the estimate jumped past the fence by up to 12\,cm while the rover stood still,
+  although the rover itself never crossed the tape. Fewer of these jumps would
+  save most of the 65\,s that Relocalize and Fence took.
+  \item \textbf{The gyro still repeats values while driving.} It did so for 80\,s
+  of the 306\,s run. During those stretches the heading comes from the
+  wheel-command model, with growing uncertainty. This is the main reason
+  Relocalize fired 17 times.
+  \item \textbf{A 23\,cm band along each wall stays uncovered.} A wall-following
+  pass with a smaller margin could reach part of it, at the cost of less room
+  for error.
+\end{itemize}
+
+\section{Code}
+
+The zip contains:
+\begin{itemize}
+  \item \texttt{robot\_control}:
+  \begin{itemize}
+    \item \texttt{coverage.py}: the behaviors, arbiter, lane planner, coverage
+    grid and guarantee, with no ROS dependency;
+    \item \texttt{coverage\_navigator.py}: the ROS node, built on the HW4
+    \texttt{ekf\_navigator.py} and \texttt{ekf.py};
+    \item \texttt{motor\_control.py};
+    \item \texttt{test/test\_coverage.py}: unit tests.
+  \end{itemize}
+  \item \texttt{docs/hw5}:
+  \begin{itemize}
+    \item \texttt{hw5.py}: the plan, simulate, batch, run, analyze, report and
+    tags commands;
+    \item \texttt{hw5\_sim.py}: a simulated rover with the same interface as the
+    node;
+    \item the measured arena, the plan, all run logs and a runbook.
+  \end{itemize}
+  \item \texttt{landmark\_detector}: the YOLO detector, range node and AprilTag
+  node.
+\end{itemize}
+
+To run: on the laptop, \texttt{python3 hw5.py plan --arena arena.json --out
+plan}. Then on the rover, \texttt{ros2 launch landmark\_detector
+camera\_detector\_launch.py} and \texttt{ros2 run robot\_control
+motor\_control}, followed by \texttt{python3 hw5.py run --plan plan --drive
+--out run\_01}.
+
+\section{Cites}
+I discussed with Claude Code during the development process and it helped me explore different methods of approaches and eventually ended up with the satisfiable work.
+
+\end{document}

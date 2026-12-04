@@ -1,0 +1,373 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{subcaption}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\hd}[2]{\begin{tabular}[b]{@{}c@{}}#1\\#2\end{tabular}}
+
+\title{CSE 276A Homework 4: Path Planning}
+\author{Fong-Yu Lin}
+\date{November 25, 2026}
+
+\begin{document}
+\maketitle
+
+\noindent Video (both min distance and max safety): \url{https://youtu.be/S3C1QbJKCfU?si=wjpz_Ff4Gt0ZvBGG}
+
+\section{Setup and ground-truth map}
+
+I set up the area in my room, in the same space as HW3. I could only fit a
+$2 \times 3$\,m rectangle, so the arena is smaller than the
+$10 \times 10$\,ft ($3.05 \times 3.05$\,m) in the handout. The obstacle in the
+middle is a box of $25 \times 15.5$\,cm, which is also below the 1\,ft minimum.
+The narrow arena matters for the results: it leaves two corridors of about
+0.88\,m beside the box, and both routes end up in the same one
+(Section~\ref{sec:discussion}).
+
+The world frame has its origin at one corner of the rectangle, $x$ along the
+2\,m side and $y$ along the 3\,m side. The rover position is its turning
+center. The start is $(1.65, 0.40)$ facing $+y$ and the goal is $(0.40, 2.50)$,
+on opposite sides of the box along the diagonal, as in the handout figure.
+
+There are twelve landmarks:
+\begin{itemize}
+  \item Eight on the edges, two per side, as in HW3: the four HW2 objects (water
+  bottle, toilet paper, cereal box, dog plushie in its cup), found by my
+  fine-tuned YOLO11n detector, and AprilTags 36h11 with ids 0 to 3. They stand
+  3.5\,cm outside the tape.
+  \item Four AprilTags on the faces of the box (LM1--LM4 around the obstacle in
+  the handout figure). I reused the printed ids 0 to 3, so each id appears twice
+  (Section~\ref{sec:association}). I chose which face gets which id so that
+  the two tags with the same id are at least 1.18\,m apart.
+\end{itemize}
+
+I measured every landmark with a tape. For the objects I measured the front
+surface and added the object radius from HW2 to get the center of the base. For
+the tags I used the center of the printed square.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{llcc}
+\toprule
+Landmark & Detector label & $x$ (m) & $y$ (m) \\
+\midrule
+dog plushie & \texttt{dog\_plushie} & $-0.085$ & 1.000 \\
+tag 1 (edge) & \texttt{tag\_1} & $-0.035$ & 2.000 \\
+water bottle & \texttt{water\_bottle} & 0.500 & 3.083 \\
+tag 2 (edge) & \texttt{tag\_2} & 1.500 & 3.035 \\
+toilet paper & \texttt{toilet\_paper} & 2.085 & 2.000 \\
+tag 3 (edge) & \texttt{tag\_3} & 2.035 & 1.000 \\
+cereal box & \texttt{cereal\_box} & 1.500 & $-0.070$ \\
+tag 0 (edge) & \texttt{tag\_0} & 0.500 & $-0.035$ \\
+\midrule
+tag 0 (box, bottom face) & \texttt{tag\_0} & 1.000 & 1.420 \\
+tag 1 (box, right face) & \texttt{tag\_1} & 1.130 & 1.500 \\
+tag 2 (box, left face) & \texttt{tag\_2} & 0.880 & 1.500 \\
+tag 3 (box, top face) & \texttt{tag\_3} & 1.000 & 1.575 \\
+\bottomrule
+\end{tabular}
+\caption{Measured landmark positions. The box spans
+$x \in [0.880, 1.130]$\,m and $y \in [1.420, 1.575]$\,m.}
+\label{tab:landmarks}
+\end{table}
+
+\section{Architecture}
+
+The code is \texttt{docs/hw4/hw4.py} (planner, run wrapper, analysis and report
+tables) and \texttt{robot\_control/ekf\_navigator.py} with
+\texttt{robot\_control/ekf.py} (the ROS node that localizes and drives).
+\begin{itemize}
+  \item \textbf{Offline, on the laptop.} The measured arena (size, box, start,
+  goal, footprint, margins, landmarks) goes into the planner. It writes one
+  waypoint file per route, $(x, y, \theta)$ per line, and a landmark map for the
+  EKF.
+  \item \textbf{On the rover.} The camera feeds the HW2 YOLO detector, with range
+  from the box height, and the HW3 AprilTag detector, with range and bearing from
+  \texttt{solvePnP}. Each sighting is matched to a map landmark
+  (Section~\ref{sec:association}) and fused by the HW2 EKF together with the
+  gyro yaw rate and the commanded speed. The waypoint controller steers on the
+  EKF pose with the same turn, drive, stop and look strategy as HW2.
+  \item \textbf{Logging.} Every run writes the pose (10\,Hz) and every sighting
+  to CSV files, which the analysis step compares with the plan.
+\end{itemize}
+
+I kept known-map localization from HW2 because the handout lets the robot use
+the measured landmark positions. The planner and the controller then share one
+world frame, so a waypoint means the same point to both.
+
+\section{Representation}
+
+\paragraph{Choice.} I represent the free space as an 8-connected grid with
+5\,cm spacing, plus extra grid lines through the exact start and goal. The box
+is an axis-aligned rectangle and the rover is a circle of radius $r = 0.16$\,m
+around its turning center, which bounds the body in every heading. This
+configuration space is only two-dimensional because the rover turns in place.
+
+\paragraph{Motivation.} The arena is small ($41 \times 61$ vertices), so a grid is
+cheap and lets both planners run on the same graph, which makes their results
+directly comparable. A visibility graph would give the shortest path exactly,
+but every edge would touch an obstacle corner, so it has nothing to offer the
+safety planner. A grid also gives each edge a clearance value, which is exactly
+what the safety planner optimizes.
+
+\paragraph{Clearance.} For an edge from $\mathbf{a}$ to $\mathbf{b}$, the
+clearance is the smallest distance from the whole segment to the box or the
+arena boundary, minus $r$:
+\[
+c(\mathbf{a},\mathbf{b}) = \min\Big(d_{\text{wall}}(\mathbf{a},\mathbf{b}),\
+d_{\text{box}}(\overline{\mathbf{a}\mathbf{b}})\Big) - r .
+\]
+Checking the whole segment, not only the end points, catches a diagonal step
+that cuts a box corner. An edge is in the graph when $c \ge m$, where $m$ is the
+tracking margin, the room left for localization and steering error. I used
+$m = 10$\,cm for the safety route and $m_d = 3$\,cm for the shortest route
+(Section~\ref{sec:discussion} explains why).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.62\linewidth]{planned.png}
+  \caption{Representation and planned routes. Dots are the free grid vertices.
+  The light gray band excludes rover centers closer than $r + m$ to the box or
+  the boundary; the blue dashed outline is the same bound for the shortest
+  route with $m_d$. Blue: minimum distance. Orange: maximum safety.}
+  \label{fig:plan}
+\end{figure}
+
+\section{Planning algorithms}
+
+\subsection{Minimum distance: A$^*$}
+
+The edge cost is its length in meters and the heuristic is the straight-line
+distance to the goal. That heuristic never overestimates the remaining
+distance in the graph, so the first time A$^*$ takes the goal off the queue it
+has the shortest graph route. A$^*$ is the standard choice here: it is optimal
+and much faster than Dijkstra on a grid, since it expands only cells toward the
+goal. Distance stands in for time: the elapsed time also depends on the number
+of stops, which Section~\ref{sec:results} shows matters on this rover.
+
+\subsection{Maximum safety: maximin (widest path)}
+
+I define the safety of a route as its smallest clearance, and maximize it:
+\[
+w^* = \max_{\text{routes } P}\ \min_{e \in P}\ \tilde c(e).
+\]
+This is the widest-path problem. A Dijkstra-like search with a max-priority
+queue solves it exactly: a partial route carries the smallest edge value so
+far, and the first time the goal is taken off the queue, its value is $w^*$.
+Among all routes that reach $w^*$, I then pick the shortest by running A$^*$
+again on the edges with $\tilde c(e) \ge w^*$. I chose maximin over a cost
+that adds a penalty for low clearance because the result is easy to state and
+check (``the rover never gets closer than $w^*$'') and has no weight to tune.
+
+\paragraph{Start and goal allowance.} With plain clearance, $\tilde c = c$,
+the start itself was the bottleneck: it is 0.35\,m from the right edge, so its
+clearance is only 19\,cm, below the 27\,cm available in the corridor beside the
+box. Every route then had $w^* = 19$\,cm, and the safety route followed the
+shortest one to within 5--8\,cm. The start and goal are given by the task, so
+their clearance should not count against a route. I therefore judge each point
+$\mathbf{p}$ only where it is worse than an end point forces:
+\[
+\tilde c(\mathbf{p}) =
+\begin{cases}
+\infty & \text{if } c(\mathbf{p}) \ge \min_{k \in \{s, g\}}
+\big(c_k + 0.5\,\lVert \mathbf{p} - \mathbf{p}_k \rVert\big), \\
+c(\mathbf{p}) & \text{otherwise,}
+\end{cases}
+\]
+where $c_s$ and $c_g$ are the clearances of the start and goal. An edge's value
+$\tilde c(e)$ is the smallest $\tilde c$ sampled every centimeter along it. A
+route leaving a corner diagonally gains clearance at $1/\sqrt2$ per meter, so a
+rate of 0.5 is always reachable, while a route that keeps following a wall
+soon falls below it. With this allowance $w^* = 27$\,cm, the most the corridor
+allows.
+
+\subsection{Fewer waypoints}
+
+A grid route has a vertex every 5\,cm, and the controller stops at every
+waypoint. I replace it with the fewest straight legs that join vertices of the
+grid route and pass the same continuous checks: clearance at least the margin
+and, for the safety route, $\tilde c \ge w^*$. A shortest-length tie break picks
+among equal leg counts. Each waypoint's heading points along the next leg, so
+the rover turns once per corner.
+
+\begin{itemize}
+  \item Minimum distance (2 legs):
+  $(1.65, 0.40) \to (0.70, 1.30) \to (0.40, 2.50)$.
+  \item Maximum safety (4 legs):
+  $(1.65, 0.40) \to (0.60, 1.05) \to (0.45, 1.30) \to (0.45, 2.45) \to (0.40, 2.50)$.
+\end{itemize}
+
+\section{Localization changes for HW4}
+\label{sec:association}
+
+\paragraph{Duplicate tag ids.} With two tags per id, the label alone does not
+say which landmark was seen. For each sighting I compute the normalized
+innovation squared, $\nu^T S^{-1} \nu$, against every landmark with that
+label and use the smallest. If a second landmark also passes the 13.8 gate
+(chi-square, 2 degrees of freedom), the sighting is skipped rather than
+guessed. With the start pose known and the twin tags over a meter apart, the
+gate separates them. In all five driving runs, every fused tag sighting had a
+range residual under 22\,cm, far below the 1.18\,m between twins, so none was
+matched to the wrong one.
+
+\paragraph{False detections.} Two checks keep YOLO false positives out:
+\begin{itemize}
+  \item From HW3: an object box whose center falls on a tag seen in the last
+  0.6\,s is dropped, since YOLO sometimes labels a tag as the cereal box.
+  \item New: a detection matched to a landmark that the EKF places outside the
+  camera's view is skipped. The view is $\pm 55^\circ$ from the camera axis,
+  the widest accepted sighting in my HW2--HW4 logs (the pinhole value is
+  $44.6^\circ$, but the lens has barrel distortion), plus a $10^\circ$ margin.
+  In the first safety trial, YOLO labeled clutter beyond the top-left corner as
+  the cereal box while the real one was behind the rover. Three of these in a
+  row were rejected and stopped the run at its last stop. Replaying the logs,
+  the check skips all ten false detections of that run and none of the 449
+  accepted sightings in my HW2 and HW4 logs.
+\end{itemize}
+
+\paragraph{Stopping on a missed waypoint.} The run stops if the EKF says a
+waypoint was missed by more than the 10\,cm tracking margin, the error the
+planned clearance allows for. If a miss is mostly sideways, the rover first
+turns and drives to fix it.
+
+\paragraph{Check before driving.} With the rover standing at the start, the
+estimate converged to $(1.645, 0.413, 89^\circ)$, within 1.3\,cm and $1^\circ$
+of the tape, with 271 sightings fused and none rejected.
+
+\section{Results}
+\label{sec:results}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Plan & Length (m) & Min.\ clearance (cm) & Box clearance (cm) & Legs \\
+\midrule
+Minimum distance & 2.546 & 4.4 & 4.4 & 2 \\
+Maximum safety & 2.747 & 19.0 & 27.0 & 4 \\
+\bottomrule
+\end{tabular}
+\caption{Planned routes. Clearance is from the edge of the 0.16\,m footprint
+circle. The minimum includes the arena boundary, which for the safety route is
+set by the start; box clearance counts only the obstacle.}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcccccc}
+\toprule
+Run & Time (s) & \hd{Box}{clearance (cm)} & \hd{Cross-track}{error (cm)} & \hd{Goal error,}{EKF (cm)} & \hd{Goal error,}{tape (cm)} & Sightings \\
+\midrule
+Minimum distance & 15.1 & 5.7 & 3.5 & 2.7 & 4 & 61 / 0 \\
+Maximum safety & 22.2 & 30.7 & 5.6 & 2.4 & 1 & 55 / 2 \\
+\bottomrule
+\end{tabular}
+\caption{Recorded runs. Time is from the first to the last wheel command. Box
+clearance and cross-track error (largest distance from the planned polyline)
+come from the EKF estimate. Tape goal error is the measured straight-line
+distance from the goal mark to the rover center. Sightings are fused / rejected.}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.62\linewidth]{executed.png}
+  \caption{Planned routes (solid) and EKF estimates of the rover center during
+  the two recorded runs (dashed).}
+  \label{fig:runs}
+\end{figure}
+
+Both runs reached the goal without an abort, and neither run touched the box.
+\begin{itemize}
+  \item \textbf{Tracking.} The estimated paths stay within 3.5 and 5.6\,cm of
+  the plans. The rover stopped 4\,cm (distance) and 1\,cm (safety) from the
+  goal by tape, and the EKF agreed to within about 1.5\,cm in both runs.
+  \item \textbf{Clearance.} The shortest route passed the box corner at
+  5.7\,cm, the safety route at 30.7\,cm, close to the planned 4.4 and 27.0\,cm.
+  \item \textbf{Time.} The safety route is 8\% longer (2.747 against 2.546\,m)
+  but took 47\% longer to drive (22.2 against 15.1\,s). Its two extra corners
+  each add a turn, a settle and 1.5\,s of standing still for sightings, so with
+  this controller the number of legs costs more time than the length does.
+  \item \textbf{Localization.} 61 of 61 and 55 of 57 fused sightings passed the
+  gate. The visibility check skipped 4 and 9 false detections, mostly the
+  clutter labeled as cereal box.
+\end{itemize}
+
+The EKF path is longer than the plan (2.86 and 3.19\,m) because each landmark
+update moves the estimate by a few centimeters and the 10\,Hz log adds up
+those jumps, so I report the planned lengths above.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{The two routes share a corridor.} I first used the same 10\,cm
+margin for both routes. Those runs worked (Figure~\ref{fig:v1}), but the
+shortest route passed the box at 11.2\,cm against 30.7\,cm, and the two paths
+were never more than 33\,cm apart. Maximin only improves the tightest point.
+Here that is the corridor beside the box, so the safety route moves to the
+middle of the corridor and otherwise follows the shortest path, which uses the
+same left corridor. Moving the box would not split them: the straight line
+from start to goal passes on the wider side of the box, which is also the side
+the safety planner prefers. I also tried a cost of
+$\text{length} \times (1 + k / c)$, which rewards clearance everywhere instead
+of only at the bottleneck. For $k$ from 0.1 to 1.0 it still chose the left
+corridor at 23--27\,cm from the box and only added length. To make the
+trade-off visible I lowered the shortest route's margin to $m_d = 3$\,cm, which
+moved its corner 10\,cm closer to the box. The rover still held it: the
+estimate passed at 5.7\,cm and the run finished 4\,cm from the goal.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.55\linewidth]{executed_v1.png}
+  \caption{First pair of runs, with the same 10\,cm margin for both routes.
+  Minimum distance: 11.2\,cm from the box, 15.2\,s. Maximum safety: the same
+  run as in Figure~\ref{fig:runs}.}
+  \label{fig:v1}
+\end{figure}
+
+\paragraph{Safety versus distance.} Length-based search gives up clearance for
+length until it reaches the margin, so its route grazes the box corner.
+Maximin gives the tightest point as much room as the arena allows and pays for
+it with distance and, on this rover, with stops.
+
+\paragraph{Limits.}
+\begin{itemize}
+  \item The planner trusts the localization. A clearance of a few centimeters
+  is only as good as the EKF, which reached each waypoint within about
+  2--5\,cm here. A planner that used the covariance could widen the margin
+  where localization is weak, for example far from the box tags.
+  \item One landmark was biased: the water bottle read about 16\,cm short at
+  2.9\,m, beyond the 2\,m range the HW2 detector was calibrated for. The EKF
+  accepted it because the object range noise is 5\% of the range.
+  \item The circular footprint is conservative, since the rover's sides are
+  closer to its center than its corners are, so the real gap to the box was
+  larger than the numbers above.
+  \item The plan assumes a static, measured arena. Anything not in the map,
+  such as the clutter that YOLO mistook for the cereal box, can only be
+  handled by the localization checks, not by the planner.
+\end{itemize}
+
+\section{Code}
+
+The zip contains:
+\begin{itemize}
+  \item \texttt{docs/hw4}: \texttt{hw4.py} (plan, run, analyze and report
+  commands, Python standard library only), its tests, the measured arena, the
+  plans, all run logs and a runbook.
+  \item \texttt{robot\_control}: \texttt{ekf.py} and \texttt{ekf\_navigator.py}
+  (EKF and waypoint controller, with the HW4 association and visibility
+  checks), \texttt{motor\_control.py}.
+  \item \texttt{landmark\_detector}: YOLO detector, range node and AprilTag
+  node.
+\end{itemize}
+To run: \texttt{python3 hw4.py plan --arena arena.json --out plan} on the
+laptop, then on the rover \texttt{ros2 launch landmark\_detector
+camera\_detector\_launch.py}, \texttt{ros2 run robot\_control motor\_control}
+and \texttt{python3 hw4.py run --plan plan --mode safety --drive --out
+safety\_01} (or \texttt{--mode distance}).
+
+\end{document}

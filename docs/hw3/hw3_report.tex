@@ -1,0 +1,396 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{subcaption}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\title{CSE 276A Homework 3: EKF-SLAM}
+\author{Fong-Yu Lin}
+\date{November 13, 2026}
+
+\begin{document}
+\maketitle
+
+\noindent Video: https://youtu.be/e0Ffrg0wjA4?si=Z2BxEilEA8hvO5Va
+
+\section{Setup and ground-truth map}
+
+I set up the area in my room. I could only fit a $2 \times 3$\,m rectangle, so
+the short side is below the 8\,ft (2.44\,m) minimum in the handout. Everything
+else follows the handout: there are eight landmarks, two on each side.
+
+\begin{itemize}
+  \item Four objects from HW2, found by my fine-tuned YOLO11n detector: water
+  bottle, toilet paper, cereal box and the dog plushie (in its cup). Range comes
+  from the detected box height and the known object height. Bearing comes from
+  the box center.
+  \item Four AprilTags (36h11, ids 0 to 3) taped flat. I detect them with
+  OpenCV's aruco module and get range and bearing from \texttt{solvePnP} on the
+  four corners, using the calibrated intrinsics and distortion.
+\end{itemize}
+
+I used the class name or tag id as the landmark identity, so data association
+is known. The filter still does not know how many landmarks there are or where
+they are (Section~\ref{sec:new}).
+
+The world frame has its origin at one corner of the rectangle, $x$ along the
+2\,m side and $y$ along the 3\,m side. I measured every landmark with a tape
+(Figure~\ref{fig:gt}). For the tags I measured the tag center, and for the
+objects the center of the base.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.55\linewidth]{ground_truth_map.png}
+  \caption{Ground-truth map (tape-measured) with the square and octagon paths
+  drawn from the measured start poses of square run 2 and the octagon run.
+  Circles are objects, squares are AprilTags.}
+  \label{fig:gt}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lcc}
+\toprule
+Landmark & $x$ (m) & $y$ (m) \\
+\midrule
+dog plushie & $-0.10$ & 1.10 \\
+tag 1 & $-0.10$ & 2.15 \\
+water bottle & 0.44 & 3.05 \\
+tag 2 & 1.30 & 3.05 \\
+toilet paper & 2.10 & 2.15 \\
+tag 3 & 2.10 & 1.10 \\
+cereal box & 1.30 & $-0.08$ \\
+tag 0 & 0.44 & $-0.08$ \\
+\bottomrule
+\end{tabular}
+\caption{Measured landmark positions.}
+\end{table}
+
+\section{Algorithm}
+
+The code is \texttt{robot\_control/slam.py} (the filter) and
+\texttt{robot\_control/slam\_navigator.py} (the ROS node that drives and feeds
+the filter). Driving is the same turn, drive, stop and look strategy as HW2. The
+difference is that the robot steers on the SLAM estimate instead of a pose from
+a known map.
+
+\subsection{State and measurement}
+
+The state is the robot pose followed by every landmark found so far:
+\[
+\mathbf{x} = [\,x_r,\ y_r,\ \theta,\ l_{1x},\ l_{1y},\ \dots,\ l_{Nx},\ l_{Ny}\,]^T,
+\]
+so it has $3 + 2N$ entries, and $N$ grows during the run. The control input is
+$\mathbf{u} = (v, \omega)$. $v$ is the commanded forward speed, using the speed
+calibrated in HW2 (0.31\,m/s at a wheel command of 0.3). $\omega$ is the
+bias-corrected gyro yaw rate.
+
+Each sighting gives one measurement $\mathbf{z} = (r, \phi)$: the range and
+bearing of the landmark center from the robot center. The camera reports the
+position of the front face in its own frame. I add the landmark radius, remove a
+fixed 3\,cm range bias (objects only, measured in HW2), rotate by the 7$^\circ$
+camera yaw offset, and shift by the 12.5\,cm from the camera to the turning
+center. A frame is about 0.3\,s old, so while driving I subtract
+$0.3\,v$ from the forward distance.
+
+\subsection{System, control and measurement matrices}
+
+Motion over one gyro sample $\Delta t$ (about 21\,ms), with
+$d = v\Delta t$ and $\bar\theta = \theta + \omega\Delta t / 2$:
+\[
+x_r' = x_r + d\cos\bar\theta,\quad y_r' = y_r + d\sin\bar\theta,\quad
+\theta' = \theta + \omega\Delta t,\quad \mathbf{l}_i' = \mathbf{l}_i .
+\]
+$F$ is the Jacobian of this model with respect to the state. It is the identity
+except for the robot block:
+\[
+F_r = \begin{bmatrix} 1 & 0 & -d\sin\bar\theta \\ 0 & 1 & d\cos\bar\theta \\ 0 & 0 & 1 \end{bmatrix}.
+\]
+$G$ maps the control noise (distance and turned angle) into the robot states.
+It is zero for the landmarks:
+\[
+G_r = \begin{bmatrix} \cos\bar\theta & 0 \\ \sin\bar\theta & 0 \\ 0 & 1 \end{bmatrix}.
+\]
+Since landmarks do not move, the prediction only touches $P_{rr}$ and the
+robot-landmark cross terms:
+$P_{rr} \leftarrow F_r P_{rr} F_r^T + G_r Q G_r^T$ and
+$P_{rl} \leftarrow F_r P_{rl}$.
+
+For landmark $i$, with $\delta = \mathbf{l}_i - [x_r, y_r]^T$ and
+$q = \delta^T\delta$, the predicted measurement is
+$h = (\sqrt{q},\ \operatorname{atan2}(\delta_y, \delta_x) - \theta)$.
+$H$ is the Jacobian of $h$. It has nonzero entries only in the robot columns and
+in the two columns of landmark $i$:
+\[
+H = \frac{1}{q}\begin{bmatrix}
+-\sqrt{q}\,\delta_x & -\sqrt{q}\,\delta_y & 0 & \cdots & \sqrt{q}\,\delta_x & \sqrt{q}\,\delta_y & \cdots \\
+\delta_y & -\delta_x & -q & \cdots & -\delta_y & \delta_x & \cdots
+\end{bmatrix}.
+\]
+The update is the standard EKF update with the bearing innovation wrapped to
+$(-\pi, \pi]$. I use the Joseph form for $P$ to keep it symmetric and positive.
+A sighting whose Mahalanobis distance is above 13.8 (chi-square, 2 degrees of
+freedom, 0.1\%) is rejected.
+
+\subsection{Initialization}
+
+The robot does not know where it starts, so its start pose defines the map
+frame: $\mathbf{x}_{0|0} = [0, 0, 0]^T$ and $\Sigma_{0|0} = 0$ ($3 \times 3$).
+The map starts empty. The only number measured before the run is the gyro bias,
+averaged over 4\,s standing still.
+
+\subsection{Noise}
+
+System noise grows with how far the robot moved and turned, not with time,
+since a stopped robot stays put:
+\[
+Q = \operatorname{diag}\!\left(k_d^2\,|d|,\ \ k_\theta^2\,|\omega\Delta t| + \sigma_{\text{drift}}^2\,\Delta t\right),
+\]
+with $k_d = 0.10$\,m$/\sqrt{\text{m}}$, $k_\theta = 0.08$\,rad$/\sqrt{\text{rad}}$
+and $\sigma_{\text{drift}} = 0.005$\,rad$/\sqrt{\text{s}}$. These come from
+HW1/HW2 calibration: speed errors of about 5--10\% and turn errors of a few
+degrees per 90$^\circ$. The IMU sometimes repeats one gyro value for seconds. When
+5 samples in a row are identical, I replace the rate with the one expected from
+the wheel commands and add 0.2\,rad$/\sqrt{\text{s}}$ of heading noise.
+
+Measurement noise $R = \operatorname{diag}(\sigma_r^2, \sigma_\phi^2)$ comes from
+tape checks:
+
+\begin{itemize}
+  \item AprilTags: $\sigma_r = \max(3\%\,r,\ 2\,\text{cm})$ and
+  $\sigma_\phi = 1.5^\circ$. At 1\,m and 2\,m the tag ranges agreed with the tape
+  to within 1\,cm after one scale correction. They first read 5.7\% long, which I
+  fixed by setting the effective tag size to 0.151\,m.
+  \item Objects: $\sigma_r = 5\%\,r$ and $\sigma_\phi = 2^\circ$, from the HW2
+  range checks.
+  \item While driving, $\sigma_r$ is at least 8\,cm because of the image
+  latency.
+  \item Each landmark is used at most every 0.5\,s, because back-to-back frames
+  repeat the same box error.
+  \item Sightings are skipped during turns and for 0.5\,s after a turn or a stop.
+\end{itemize}
+
+\subsection{New, out-of-view and reappearing landmarks}
+\label{sec:new}
+
+\paragraph{First detection.} An id that is not in the state is held as a
+candidate. Each sighting is converted to a world point using the current pose.
+When 3 of the last 5 candidate points agree within 0.35\,m, I add the landmark
+from the newest sighting:
+\[
+\mathbf{l} = \begin{bmatrix} x_r + r\cos(\theta+\phi) \\ y_r + r\sin(\theta+\phi) \end{bmatrix}.
+\]
+The state and covariance are augmented with
+$P_{ll} = G_x P_{rr} G_x^T + G_z R G_z^T$ and $P_{lx} = G_x P_{r,:}$, where
+$G_x$ and $G_z$ are the Jacobians of $\mathbf{l}$ with respect to the robot pose
+and to $(r, \phi)$. The new landmark starts correlated with the robot, so its
+uncertainty includes the robot's.
+
+\paragraph{Out of view.} Nothing happens. The landmark entries are not
+predicted (they do not move) and not updated, so their estimates stay fixed. The
+robot's uncertainty keeps growing through $Q$.
+
+\paragraph{Reappearing.} This is a normal EKF update against the stored
+landmark. Through the cross-covariance it corrects both the landmark and the
+robot. This is the loop closure that pulls the pose back after a long stretch
+with no landmarks in view.
+
+\paragraph{False detections.} Two filters keep false detections out of the
+map:
+\begin{itemize}
+  \item The candidate rule above, so a one-off false detection never becomes a
+  landmark.
+  \item YOLO sometimes boxed an AprilTag's black square as \emph{cereal box}.
+  This was a steady false landmark, so the candidate rule did not stop it. I
+  drop any object detection whose box center falls inside a tag box seen in the
+  last 0.6\,s.
+\end{itemize}
+
+\section{Choosing the path sizes}
+
+Two limits set the path size:
+\begin{itemize}
+  \item \textbf{Upper limit.} The robot must stay far enough from the walls not
+  to hit a landmark. A tall object also gets cut by the image border when the
+  robot is too close, and a cut box gives a wrong range.
+  \item \textbf{Lower limit.} The landmarks on the far side must stay within
+  detection range. Objects are reliable to about 2\,m, and the smallest ones
+  (toilet paper, dog) only to about 1.4\,m.
+\end{itemize}
+
+With a 2\,m wide area I kept the robot center at least 0.5\,m from each long
+wall. That gave a square of $n = 0.8$\,m (2.6\,ft). A regular octagon is
+$m(1+\sqrt2)$ wide, so $m = 0.4$\,m (1.3\,ft) gives a 0.97\,m wide octagon,
+about the same footprint as the square. Bigger shapes would get closer to the
+landmarks on one side but too close to the walls. Smaller shapes keep more
+landmarks far away and give fewer viewpoints. The octagon has twice as many
+turns, so it collects more stopped sightings per loop but also more turn error.
+
+\section{Results}
+
+All plots show the estimated trajectory and landmarks after moving them from
+the robot's start frame into the world frame using the measured start pose:
+$\mathbf{p}_w = R(\theta_0)\,\mathbf{p}_{\text{map}} + \mathbf{t}_0$. Ellipses are
+$2\sigma$. All numbers are from the filter's own estimate, not from watching
+the robot.
+
+\subsection{Square}
+
+\paragraph{Run 1 (start mid-area).} Start: car center at (1.0, 1.375),
+heading $+y$. Because the square extends forward and to the left of the start,
+the whole path ended up in the upper half of the area. The dog was never in
+view, and the cereal box and tag 0 were only seen from about 2.2\,m. The gyro
+froze for 21.8\,s in total, so the heading error reached 18$^\circ$ in loop 1.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lccccccccc}
+\toprule
+Loop & bottle & t.\ paper & cereal & dog & tag 0 & tag 1 & tag 2 & tag 3 & mean \\
+\midrule
+1 & 10.8 & 37.2 & 20.1 & -- & 17.6 & 3.7 & 15.0 & -- & 17.4 \\
+2 & 13.6 & 18.2 & 23.4 & -- & 16.7 & 1.5 & 17.0 & 29.7 & 17.2 \\
+\bottomrule
+\end{tabular}
+\caption{Square run 1 landmark errors (cm) after each loop.}
+\end{table}
+
+\paragraph{Run 2.} Start: camera at (1.1, 1.2), so the car center is at
+(1.1, 1.075), heading $+y$. All eight landmarks were found in the first loop and
+no sighting was rejected. The gyro froze for 3.7\,s in total.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lccccccccc}
+\toprule
+Loop & bottle & t.\ paper & cereal & dog & tag 0 & tag 1 & tag 2 & tag 3 & mean \\
+\midrule
+1 & 3.8 & 19.7 & 9.7 & 12.2 & 19.0 & 21.6 & 10.4 & 20.3 & 14.6 \\
+2 & 4.4 & 22.6 & 2.7 & 11.5 & 19.4 & 20.7 & 10.7 & 17.8 & \textbf{13.7} \\
+\bottomrule
+\end{tabular}
+\caption{Square run 2 landmark errors (cm) after each loop.}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.48\linewidth}\includegraphics[width=\linewidth]{square_mid.png}\caption{Run 1}\end{subfigure}
+  \begin{subfigure}{0.48\linewidth}\includegraphics[width=\linewidth]{square.png}\caption{Run 2}\end{subfigure}
+  \caption{Square, $n = 0.8$\,m, two loops each.}
+\end{figure}
+
+\subsection{Octagon}
+
+Start: camera at (1.2, 1.1), so the car center is at (1.2, 0.975), heading
+$+y$. All eight landmarks were found in the first loop. After two loops the
+estimate ended 2\,cm from where it started, and the gyro froze for 4.5\,s in
+total.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lccccccccc}
+\toprule
+Loop & bottle & t.\ paper & cereal & dog & tag 0 & tag 1 & tag 2 & tag 3 & mean \\
+\midrule
+1 & 6.7 & 21.4 & 9.3 & 10.3 & 17.5 & 18.9 & 7.0 & 20.4 & 13.9 \\
+2 & 8.1 & 19.0 & 7.2 & 9.5 & 12.1 & 17.9 & 2.6 & 17.0 & \textbf{11.7} \\
+\bottomrule
+\end{tabular}
+\caption{Octagon landmark errors (cm) after each loop.}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.55\linewidth]{octagon.png}
+  \caption{Octagon, $m = 0.4$\,m, two loops.}
+\end{figure}
+
+\subsection{Driving multiple loops}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Run & landmarks after loop 1 / 2 & mean $\sigma$ loop 1 & mean $\sigma$ loop 2 \\
+\midrule
+Square 1 (mid start) & 6 / 7 & 32.7\,cm & 10.0\,cm \\
+Square 2 & 8 / 8 & 8.8\,cm & 7.1\,cm \\
+Octagon & 8 / 8 & 10.8\,cm & 9.4\,cm \\
+\bottomrule
+\end{tabular}
+\caption{Landmark count and mean landmark uncertainty
+$\sqrt{\sigma_x^2+\sigma_y^2}$ at the end of each loop.}
+\end{table}
+
+The second loop always shrinks the covariance, since every landmark gets seen
+again from new places. It helps most when the first loop was bad. In square
+run 1 the frozen gyro left loop 1 with large uncertainty, and loop 2 cut the
+mean $\sigma$ from 33 to 10\,cm. Toilet paper went from 37 to 18\,cm of error,
+and tag 3, never seen in loop 1, was added. When the first loop was already
+good, the estimates barely move in loop 2: in square run 2 and the octagon they
+move a few cm. The remaining error is mostly a fixed bias that more loops do
+not remove:
+\begin{itemize}
+  \item the object range model (box height to distance),
+  \item the camera yaw offset,
+  \item the ground truth of the start pose itself.
+\end{itemize}
+More loops average out noise, but not bias.
+
+\section{Discussion}
+
+\paragraph{Square vs.\ octagon.} The average landmark error after two loops
+was 13.7\,cm for the square and 11.7\,cm for the octagon. Both found all eight
+landmarks in the first loop. The octagon did slightly better and improved more
+in loop 2 (13.9 to 11.7\,cm, against 14.6 to 13.7\,cm). Its eight stops face
+eight directions, so each landmark is seen from more angles, and range and
+bearing errors average out better. It also used 188 sightings over two loops,
+against 106 for the square. The cost is more turns and a longer run: 92\,s
+against 61\,s.
+
+\paragraph{Main differences from the ground truth.}
+\begin{itemize}
+  \item The landmarks on the left and right sides (dog, tag 1, toilet paper,
+  tag 3) come out 10--20\,cm too far inside the area in both runs. The ones at
+  the top and bottom are within about 10\,cm. Tags and objects show the same
+  pattern, so it is probably not the object range model. Possible causes are
+  ranges read short when the landmark is seen at an angle (the tag range
+  correction was fitted only head-on), or the tape measurements of the side
+  walls. I did not find the cause.
+  \item The landmarks seen from the farthest away (water bottle, cereal box,
+  tag 2) have the most elongated ellipses, stretched across the line of sight,
+  because a bearing error grows with range.
+  \item The start pose matters a lot. With the planned start instead of the
+  measured one, the error goes up to 30--43\,cm. If I fit the best rigid
+  transform between the estimated map and the ground truth, the leftover error
+  is 11--12\,cm, close to what I get with the measured start. So the measured
+  start is consistent, and the remaining error is in the map itself.
+  \item AprilTags were the most accurate landmarks (tag 1 within 2\,cm in
+  square run 1). Objects are worse, because their range comes from a box height
+  that changes with viewing angle and partial cut-offs.
+  \item The gyro freezing (also seen in HW2) is the main source of heading
+  drift. The filter recovers when landmarks are back in view.
+  \item The main limits are detection range and the small area. Landmarks far
+  from the path were only seen from 2\,m and have the biggest error and
+  covariance.
+\end{itemize}
+
+\section{Code}
+
+The zip contains the ROS 2 packages:
+\begin{itemize}
+  \item \texttt{robot\_control}: \texttt{slam.py},
+  \texttt{slam\_navigator.py}, waypoint files, and the plot and evaluation tools
+  in \texttt{tools/}.
+  \item \texttt{landmark\_detector}: YOLO detector, range node, AprilTag node.
+\end{itemize}
+To run: \texttt{ros2 launch landmark\_detector camera\_detector\_launch.py},
+\texttt{ros2 run robot\_control motor\_control}, then
+\texttt{ros2 run robot\_control slam\_navigator waypoints/square.txt --loops 2}.
+
+\end{document}
